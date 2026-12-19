@@ -228,7 +228,7 @@ main{padding:20px 0 48px}
 <section id="ropeLobby" hidden>
   <div class="wrap">
     <div class="top"><button class="back" data-home>← 처음</button><h2>밧줄 오르기</h2></div>
-    <p class="hint" style="margin-top:0">처음에 C(도)를 한 번만 들려줘요. 그다음부터는 기준음 없이 들리는 음을 맞혀요. 빨리 맞힐수록 더 높이(1~3m) 올라가고, 틀리면 미끄러져요. 떨어지는 동안 정답을 누르면 다시 밧줄을 붙잡아요. 틀릴수록 더 빨리 떨어지고, 땅에 닿으면 처음부터예요.</p>
+    <p class="hint" style="margin-top:0">처음에 C(도)를 한 번만 들려줘요. 그다음부터는 기준음 없이 들리는 음을 맞혀요. 빨리 맞힐수록 더 높이(1~3m) 올라가고, 틀리면 미끄러져요. 떨어지는 동안 정답을 누르면 다시 밧줄을 붙잡아요. 틀릴수록 더 빨리 떨어지고, 땅에 닿으면 처음부터예요. 높이 오를수록 답할 시간이 줄고, 음이 넓어지고, 30m부터는 화음 문제가 섞이고, 25m마다 바람 구간이 와요.</p>
     <div class="sec-t">도전자 순위</div>
     <div class="players" id="plList"></div>
     <div class="add"><input id="plName" maxlength="10" placeholder="새 도전자 이름 (예: 정민)" autocomplete="off"><button class="sec" id="plAdd">추가</button></div>
@@ -825,7 +825,8 @@ function buildRopeScene(){
   const ch=makeChar();sc.add(ch.g);
   const stars=new THREE.Group();for(let i=0;i<5;i++)stars.add(new THREE.Mesh(new THREE.OctahedronGeometry(.09),new THREE.MeshBasicMaterial({color:0xffd23f})));stars.visible=false;sc.add(stars);
   const lines=new THREE.Group();for(let i=0;i<10;i++){const l=new THREE.Mesh(new THREE.BoxGeometry(.02,.9,.02),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.7}));lines.add(l)}lines.visible=false;sc.add(lines);
-  return{sc,cam,ch,sun,flags,stars,lines};
+  const wind=new THREE.Group();for(let i=0;i<14;i++){const l=new THREE.Mesh(new THREE.BoxGeometry(1.4,.025,.025),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.75}));wind.add(l)}wind.visible=false;sc.add(wind);
+  return{sc,cam,ch,sun,flags,stars,lines,wind};
 }
 function flagsFor(){
   const F=RPS.flags;while(F.children.length)F.remove(F.children[0]);
@@ -836,49 +837,76 @@ function flagsFor(){
     const fl=new THREE.Mesh(new THREE.PlaneGeometry(.62,.22),new THREE.MeshBasicMaterial({map:t,side:THREE.DoubleSide}));fl.position.set(.32,.48,0);g.add(fl);
     g.position.set(.25,p.best,.02);F.add(g)});
 }
-function rpOpts(h){return h<15?WHITE:[...Array(12).keys()]}
-function rpNewNote(){let m,t=0;do{const p=rnd(rpOpts(RP.h)),oct=RP.h>=40?ri(0,2):1;m=48+p+12*oct;t++}while(m===RP.m&&t<10);RP.m=m;tone(m,0,1.3)}
-function rpLimit(){return Math.max(2.5,6-RP.h*.05)}
+/* difficulty by height */
+const RP_STAGE=[[0,'1단계 · 장·완전음정',[0,2,4,5,7,9]],[10,'2단계 · 단음정까지',[0,1,2,3,4,5,7,8,9]],[20,'3단계 · 증4도·7도까지',[...Array(12).keys()]]];
+function rpPcs(h){let r=RP_STAGE[0];for(const x of RP_STAGE)if(h>=x[0])r=x;return r[2]}
+function rpStageName(h){if(h>=60)return '6단계 · 3옥타브';if(h>=45)return '5단계 · 2옥타브 아래위';if(h>=30)return '4단계 · 옥타브 넘는 음 · 화음 섞임';let r=RP_STAGE[0];for(const x of RP_STAGE)if(h>=x[0])r=x;return r[1]}
+function rpOct(h){return h<30?[1]:h<45?[1,2]:h<60?[0,1,2]:[0,1,2,3]}
+const inWind=h=>h>=25&&(h%25)<5;
+function rpLimit(){return Math.max(2,5-Math.floor(RP.h/10)*.4)}
+function rpSlide(){return RP.h>20?Math.min(.7,(RP.h-20)*.012)+(inWind(RP.h)?.15:0):0}
+const TRIQ=[['M','장3화음',[0,4,7]],['m','단3화음',[0,3,7]],['d','감3화음',[0,3,6]],['a','증3화음',[0,4,8]]];
+function rpPlay(){const q=RP.q;if(!q)return;if(q.type==='tri')chord(q.notes,0,1.5);else tone(q.m,0,1.3)}
+function rpNewQ(){
+  const h=RP.h;
+  if(h>=30&&Math.random()<.25){const c=rnd(TRIQ),r=48+ri(0,11)+(h>=45?ri(0,1)*12:0);RP.q={type:'tri',ans:c[0],notes:inv(c[2].map(i=>r+i),h>=45?ri(0,2):0)}}
+  else{let m,t=0;do{m=48+rnd(rpPcs(h))+12*rnd(rpOct(h));t++}while(RP.q&&RP.q.m===m&&t<10);RP.q={type:'note',m}}
+  rpPlay();
+}
+function rpButtons(){
+  const el=$('#rpKbd');
+  if(RP.q&&RP.q.type==='tri'){el.className='opts';el.innerHTML=TRIQ.map(c=>`<button data-tri="${c[0]}">${c[1]}</button>`).join('')}
+  else{el.className='kbd';buildKbd(el,rpPcs(RP.h))}
+}
 function startRope(){
   stopRope();
   if(!RPS&&GL.ok())RPS=buildRopeScene();
   const p=S.players[S.cur];
-  RP={h:0,max:0,st:'intro',t:0,v:0,acc:0,wrong:0,m:null,qt:0,anim:0,from:0,to:0,ph:0};
+  RP={h:0,max:0,st:'intro',t:0,v:0,acc:0,wrong:0,q:null,qt:0,from:0,to:0,streak:0,wasWind:false};
   if(RPS)flagsFor();
   $('#rpWho').textContent=S.cur;$('#rpBest').textContent=`최고 ${p.best.toFixed(1)}m`;
   $('#rpOver').hidden=true;$('#rpPrompt').textContent='기준음 C(도)';$('#rpSub').textContent='이 소리를 기억해요. 다음부터는 안 들려줘요!';
-  buildKbd($('#rpKbd'),WHITE);
+  $('#rpKbd').className='kbd';buildKbd($('#rpKbd'),rpPcs(0));
   show('rope');tone(60,.3,1.8);
   let last=performance.now();
   const loop=now=>{if(!RP)return;const dt=Math.min(.05,(now-last)/1000);last=now;stepRope(dt);drawRope(now/1000);rpRaf=requestAnimationFrame(loop)};
   rpRaf=requestAnimationFrame(loop);
 }
 function stopRope(){cancelAnimationFrame(rpRaf);RP=null}
-function rpAsk(){RP.st='hang';RP.qt=0;rpNewNote();$('#rpPrompt').textContent='이 음은?';$('#rpSub').textContent=RP.h<15?'흰 건반 중에서 골라요':'반음도 나와요';buildKbd($('#rpKbd'),rpOpts(RP.h))}
-$('#rpReplay').onclick=()=>{if(!RP)return;if(RP.st==='intro')tone(60,0,1.6);else if(RP.m&&RP.st!=='over'&&RP.st!=='splat')tone(RP.m,0,1.3)};
+function rpSubText(){return inWind(RP.h)?`바람 구간! 두 번 연속 맞혀야 올라가요${RP.streak?' (1/2)':''}`:rpStageName(RP.h)}
+function rpAsk(){RP.st='hang';RP.qt=0;rpNewQ();$('#rpPrompt').textContent=RP.q.type==='tri'?'이 화음은?':'이 음은?';$('#rpSub').textContent=rpSubText();rpButtons()}
+$('#rpReplay').onclick=()=>{if(!RP)return;if(RP.st==='intro')tone(60,0,1.6);else if(RP.q&&RP.st!=='over'&&RP.st!=='splat')rpPlay()};
+function rpFall(v,acc,msg){RP.st='fall';RP.v=v;RP.acc=acc;RP.streak=0;setTimeout(()=>{if(RP&&RP.st==='fall')rpPlay()},250);pop($('#rpPop'),msg);$('#rpSub').textContent='떨어지는 중! 정답을 누르면 다시 붙잡아요'}
 $('#rpKbd').onclick=e=>{
-  const b=e.target.closest('button');if(!b||!RP||b.disabled)return;const p=+b.dataset.p;
+  const b=e.target.closest('button');if(!b||!RP||b.disabled||!RP.q)return;
   if(!['hang','fall'].includes(RP.st))return;
-  const ok=p===pc(RP.m);flashKey($('#rpKbd'),p,ok);
+  let ok;
+  if(RP.q.type==='tri'){ok=b.dataset.tri===RP.q.ans;b.classList.add(ok?'ok':'no');setTimeout(()=>b.classList.remove('ok','no'),350)}
+  else{const p=+b.dataset.p;ok=p===pc(RP.q.m);flashKey($('#rpKbd'),p,ok)}
+  const h=RP.h;
   if(ok){sfx(true);
-    if(RP.st==='hang'){const L=rpLimit(),gain=1+2*clamp(1-RP.qt/L,0,1);RP.st='climb';RP.t=0;RP.from=RP.h;RP.to=RP.h+gain;pop($('#rpPop'),`+${gain.toFixed(1)}m`)}
-    else{RP.st='grab';RP.t=0;RP.v=0;pop($('#rpPop'),'덥석!');$('#rpSub').textContent='다시 붙잡았어요'}
+    if(RP.st==='hang'){
+      if(inWind(h)&&RP.streak<1){RP.streak=1;RP.st='grab';RP.t=.15;pop($('#rpPop'),'한 번 더!')}
+      else{RP.streak=0;const L=rpLimit(),gain=1+2*clamp(1-RP.qt/L,0,1);RP.st='climb';RP.t=0;RP.from=h;RP.to=h+gain;pop($('#rpPop'),`+${gain.toFixed(1)}m`)}
+    }else{RP.st='grab';RP.t=0;RP.v=0;RP.streak=0;pop($('#rpPop'),'덥석!');$('#rpSub').textContent='다시 붙잡았어요'}
   }else{sfx(false);
-    if(RP.st==='hang'&&RP.h<.3){pop($('#rpPop'),'땡! 다시');tone(RP.m,.25,1.1)}
-    else if(RP.st==='hang'){RP.st='fall';RP.v=-1.5;RP.acc=4;RP.wrong=1;tone(RP.m,.25,1.1);pop($('#rpPop'),'미끄덩!');$('#rpSub').textContent='떨어지는 중! 정답을 누르면 다시 붙잡아요'}
-    else{RP.wrong++;RP.v-=2.2;RP.acc+=2.5;pop($('#rpPop'),'더 빨리!')}
+    if(RP.st==='hang'&&h<.3){pop($('#rpPop'),'땡! 다시');setTimeout(()=>RP&&rpPlay(),250)}
+    else if(RP.st==='hang'){RP.wrong=1;rpFall(-(1.5+h*.03),4+h*.05,'미끄덩!')}
+    else{RP.wrong++;RP.v-=2.2+h*.02;RP.acc+=2.5;pop($('#rpPop'),'더 빨리!')}
   }
 };
 function stepRope(dt){
-  RP.t+=dt;RP.ph+=dt;
+  RP.t+=dt;
   if(RP.st==='intro'){if(RP.t>2.4)rpAsk()}
   else if(RP.st==='hang'){RP.qt+=dt;const L=rpLimit();$('#rpBar').style.width=(clamp(1-RP.qt/L,0,1)*100)+'%';
-    if(RP.qt>=L&&RP.h<.3){RP.qt=0;tone(RP.m,0,1.2);pop($('#rpPop'),'한 번 더 들어요')}
-    else if(RP.qt>=L){RP.st='fall';RP.v=-1;RP.acc=3;RP.wrong=0;sfx(false);tone(RP.m,.1,1.1);pop($('#rpPop'),'너무 늦었어요');$('#rpSub').textContent='떨어지는 중! 정답을 누르면 다시 붙잡아요'}}
+    RP.h=Math.max(0,RP.h-rpSlide()*dt);
+    if(RP.qt>=L&&RP.h<.3){RP.qt=0;rpPlay();pop($('#rpPop'),'한 번 더 들어요')}
+    else if(RP.qt>=L){RP.wrong=0;sfx(false);rpFall(-(1+RP.h*.025),3+RP.h*.04,'너무 늦었어요')}}
   else if(RP.st==='climb'){const p=Math.min(1,RP.t/.55),e=1-(1-p)**3;RP.h=RP.from+(RP.to-RP.from)*e;if(p>=1){RP.h=RP.to;rpAsk()}}
   else if(RP.st==='grab'){if(RP.t>.5)rpAsk()}
   else if(RP.st==='fall'){$('#rpBar').style.width='0%';RP.v-=RP.acc*dt;RP.h+=RP.v*dt;if(RP.h<=0){RP.h=0;RP.st='splat';RP.t=0;sfx(false);pop($('#rpPop'),'철퍼덕!')}}
   else if(RP.st==='splat'){if(RP.t>1.4)rpOver()}
+  const w=inWind(RP.h);if(w&&!RP.wasWind&&RP.st!=='fall'){pop($('#rpPop'),'바람 구간!');$('#rpSub').textContent=rpSubText()}RP.wasWind=w;
   RP.max=Math.max(RP.max,RP.h);
   $('#rpH').textContent=RP.h.toFixed(1)+'m';$('#rpMax').textContent=`이번 판 최고 ${RP.max.toFixed(1)}m`;
   if(RPS){const top=Math.max(0,RP.h);document.querySelector('#ropeGL').style.background=`linear-gradient(180deg,hsl(${212+clamp(top/3,0,40)} ${70-clamp(top/4,0,30)}% ${72-clamp(top/2.5,0,52)}%),hsl(205 80% ${90-clamp(top/3,0,45)}%) 70%)`}
@@ -893,7 +921,7 @@ function rpOver(){
   $('#rpAgain').onclick=()=>startRope();$('#rpLobby').onclick=()=>openLobby();
 }
 function drawRope(time){
-  if(!RPS)return;const {ch,cam,sun,stars,lines}=RPS,h=RP.h;
+  if(!RPS)return;const {ch,cam,sun,stars,lines,wind}=RPS,h=RP.h;
   ch.g.position.set(0,h,-.62);ch.g.rotation.set(0,0,0);ch.g.scale.set(1,1,1);
   ch.armL.rotation.z=-.15;ch.armR.rotation.z=.15;
   const st=RP.st;stars.visible=false;lines.visible=false;
@@ -907,6 +935,8 @@ function drawRope(time){
     lines.visible=true;lines.children.forEach((l,i)=>{l.position.set(Math.sin(i*2.3)*.9,h+1.5+((time*8+i*.37)%2.5),-.62+Math.cos(i*1.7)*.5)})}
   if(st==='splat'||st==='over'){ch.g.rotation.x=-1.45;ch.g.position.set(0,.25,.2);ch.g.scale.set(1.1,.85,1);ch.armL.rotation.z=-1.3;ch.armR.rotation.z=1.3;ch.legL.rotation.x=-.3;ch.legR.rotation.x=-.3;
     if(RP.t<1.4||st==='over'){stars.visible=true;stars.children.forEach((s,i)=>{const a=time*5+i*1.26;s.position.set(Math.cos(a)*.6,.9+Math.sin(time*7+i)*.06,.6+Math.sin(a)*.6)})}}
+  const W=inWind(h)&&st!=='splat'&&st!=='over';wind.visible=W;
+  if(W){ch.g.position.x=Math.sin(time*2.6)*.18;ch.g.rotation.z+=Math.sin(time*2.6)*.12;wind.children.forEach((l,i)=>{l.position.set(((time*9+i*1.7)%10)-5,h+.2+(i%7)*.45,-1.5+(i%3)*1.4)})}
   const ch_=Math.max(h,0);cam.position.set(2.3,ch_+1.7,5.4);cam.lookAt(0,ch_+1.1,0);
   sun.position.set(4,ch_+9,6);sun.target.position.set(0,ch_,0);
   GL.use(RPS.sc,cam);GL.draw();
